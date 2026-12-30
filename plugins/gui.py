@@ -1,5 +1,6 @@
 """The wxPython dialogs: the settings of the simulation, the log of the
 solver, and the plots of the results."""
+
 import glob
 import importlib
 import json
@@ -524,13 +525,13 @@ class SettingsDialog(wx.Dialog):
         fbox = section("Frequency")
         fs = wx.BoxSizer(wx.HORIZONTAL)
         fs.Add(wx.StaticText(self, label="Start:"), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.f_start = wx.TextCtrl(self, value="1.0", size=(60, -1))
+        self.f_start = wx.TextCtrl(self, value="21.665", size=(60, -1))
         fs.Add(self.f_start, 1, wx.LEFT, 4)
         fs.Add(wx.StaticText(self, label="GHz"), 0,
                wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 4)
         fs.Add(wx.StaticText(self, label="Stop:"), 0,
                wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 16)
-        self.f_stop = wx.TextCtrl(self, value="6.0", size=(60, -1))
+        self.f_stop = wx.TextCtrl(self, value="26.665", size=(60, -1))
         fs.Add(self.f_stop, 1, wx.LEFT, 4)
         fs.Add(wx.StaticText(self, label="GHz"), 0,
                wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 4)
@@ -540,7 +541,7 @@ class SettingsDialog(wx.Dialog):
         fd = wx.BoxSizer(wx.HORIZONTAL)
         fd.Add(wx.StaticText(self, label="Define at:"), 0,
                wx.ALIGN_CENTER_VERTICAL)
-        self.f_field = wx.TextCtrl(self, value="2.4", size=(60, -1))
+        self.f_field = wx.TextCtrl(self, value="24.165", size=(60, -1))
         fd.Add(self.f_field, 1, wx.LEFT, 4)
         fd.Add(wx.StaticText(self, label="GHz"), 0,
                wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 4)
@@ -3000,8 +3001,49 @@ class ResultsFrame(wx.Frame):
             grid = True
             for label, name, n, c in self._sweep(diag):
                 i = int(name[1]) - 1
-                n.plot_s_smith(m=i, n=i, ax=ax, draw_labels=grid, color=c)
+                n.plot_s_smith(m=i, n=i, ax=ax, chart_type='zy', draw_labels=grid, color=c)
                 ax.get_lines()[-1].set_label(label)  # skrf: "name, S11"
+####################################################################################################### fc marker
+                # Frequency marker (Hz)
+                marker_freq = _define_at(self.model)
+
+                # Find closest frequency point
+                idx = np.argmin(np.abs(n.f - marker_freq))
+
+                # Get complex reflection coefficient
+                gamma = n.s[idx, i, i]
+
+                # Plot marker on Smith chart
+                ax.scatter(
+                    gamma.real,
+                    gamma.imag,
+                    marker='o',
+                    s=70,
+                    facecolors='none',
+                    edgecolors='red',
+                    linewidths=1.5,
+                    zorder=10
+                )
+                z = n.z[idx, i, i]
+                # Annotate frequency and impedance
+                ax.annotate(
+                    f'{n.f[idx] / 1e9:.3f} GHz\n'
+                    f'{z.real:.2f} {"+" if z.imag >= 0 else "-"} j{abs(z.imag):.2f} Ohm',
+                    (gamma.real, gamma.imag),
+                    xytext=(8, 8),
+                    textcoords='offset points',
+                    fontsize=10,
+                    color='red'
+                )
+
+
+
+                # Get complex impedance at marker frequency
+#                z = n.z[idx, i, i]
+#                print(f"Impedance: {z.real:.2f} {'+' if z.imag >= 0 else '-'} j{abs(z.imag):.2f} Ohm")
+
+
+
                 grid = False
             if grid:  # the user hid each trace: only the chart
                 from skrf.plotting import smith
@@ -3016,8 +3058,13 @@ class ResultsFrame(wx.Frame):
                 ax.plot(n.f / 1e9, (1 + mag) / (1 - mag), color=c,
                         label=label)
             ax.set_title("Voltage Standing Wave Ratio (VSWR)")
+#            if ax.get_lines():
+#                ax.set_ylim(1, min(20, ax.get_ylim()[1]))
             if ax.get_lines():
-                ax.set_ylim(1, min(20, ax.get_ylim()[1]))
+                ax.relim()
+                ax.autoscale_view(scalex=False, scaley=True)
+                ax.set_ylim(bottom=1)
+
             _legend(ax)
         else:  # the group delay: all the pairs that have data, in one graph
             for label, name, n, c in self._sweep(

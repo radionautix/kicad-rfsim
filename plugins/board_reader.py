@@ -1222,9 +1222,44 @@ def _port(board, pad, number, copper_layers):
         "coax_side": None,
     }
 
+def _reference_port(x, y, number, copper_layers):
+    """Create a Z-directed lumped port at a PCB reference point.
+
+    x and y are in RFsim coordinates (mm, Y pointing upwards).
+    """
+
+    names = [c["name"] for c in copper_layers]
+
+    if "F.Cu" not in names or "B.Cu" not in names:
+        raise ValueError(
+            "Reference-point ports currently require F.Cu and B.Cu."
+        )
+
+    return {
+        "number": number,
+        "label": "Reference point",
+        "x": x,
+        "y": y,
+        "layer": "F.Cu",
+        "ref_layer": "B.Cu",
+        "ref_layer2": None,
+        "height": None,
+        "asymmetry": 0.0,
+        "gap": None,
+        "width": 0.0,
+        "length": 0.0,
+        "direction": None,
+        "track_width": None,
+        "type": "lumped",
+        "drill": None,
+        "coax": {},
+        "coax_side": None,
+        "zero_area": True,
+    }
+
 
 def extract(board, pads, margin_mm, substrate=None, live_stackup=False,
-            f_stop=None, mesh=None, subregion=False):
+            f_stop=None, mesh=None, subregion=False, reference_point=None):
     """Change a board into a dict: stackup, copper polygons, vias, ports.
 
     The function crops the geometry to the bounding box of the port pads
@@ -1250,10 +1285,38 @@ def extract(board, pads, margin_mm, substrate=None, live_stackup=False,
     copper_layers, diel_layers, stack_src = _stackup(board, substrate,
                                                      live_stackup)
 
-    first = pads[0].GetBoundingBox()
-    region = pcbnew.BOX2I(first.GetPosition(), first.GetSize())
-    for p in pads[1:]:
-        region.Merge(p.GetBoundingBox())
+#    first = pads[0].GetBoundingBox()
+#    region = pcbnew.BOX2I(first.GetPosition(), first.GetSize())
+#    for p in pads[1:]:
+#        region.Merge(p.GetBoundingBox())
+
+
+    if pads:
+        first = pads[0].GetBoundingBox()
+        region = pcbnew.BOX2I(first.GetPosition(), first.GetSize())
+
+        for p in pads[1:]:
+            region.Merge(p.GetBoundingBox())
+
+    else:
+        if reference_point is None:
+            raise ValueError("No pads or reference point supplied.")
+
+        if subregion:
+            raise ValueError(
+                "Subregion simulation is not yet supported "
+                "for reference-point ports."
+            )
+
+        region = board.GetBoardEdgesBoundingBox()
+
+        if region.GetWidth() <= 0 or region.GetHeight() <= 0:
+            raise ValueError("Cannot determine PCB dimensions.")
+
+
+
+
+
     # Fit the domain to the full board (Edge.Cuts). Before, a domain with
     # the dimensions of the pad bbox cut the antennas. ponytail: the domain
     # is the full board. Use the bbox of the selection again if very large
@@ -1328,6 +1391,18 @@ def extract(board, pads, margin_mm, substrate=None, live_stackup=False,
                      copper_layers[-1]["z"])
 
     ports = [_port(board, p, i + 1, copper_layers) for i, p in enumerate(pads)]
+    if reference_point is not None:
+        x, y = reference_point
+
+        ports.append(
+            _reference_port(
+                x,
+                -y,
+                len(ports) + 1,
+                copper_layers
+            )
+        )
+
     names = [c["name"] for c in copper_layers]
     # **A through-hole pad is a coaxial feed** (`solverenv.coax_box`). Its
     # port goes across the gap between the pad and the copper around it,

@@ -11,7 +11,37 @@ import wx
 
 from . import board_reader, gui, solverenv
 
+
+
+################################################################################ FILE WITH POINT COORDINATES
+parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+shared_dir = os.path.join(parent_dir, "shared")
+os.makedirs(shared_dir, exist_ok=True)
+
+points_file = os.path.join(shared_dir, "kicad_reference_point.txt")
+
+
+################################################################################
+
+
+################################################################################ DIAGNOSTICS LOG FILE
+log_file = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "rfsim_debug.log"
+)
+
+sys.stdout = open(log_file, "w", buffering=1)
+sys.stderr = sys.stdout
+
+
+print("=== RFsim started ===")
+
+################################################################################
+
+
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+
+
 
 
 def _kicad_python():
@@ -112,13 +142,46 @@ class RFSimPlugin(pcbnew.ActionPlugin):
                           "RFsim", wx.ICON_ERROR)
             return
 
+
+        print("points_file", points_file)
+
+        if os.path.isfile(points_file):
+            print("Points file exists")
+            with open(points_file, "r") as points:
+                points_content = points.read().strip()
+                x, y = map(float, points_content.split(","))
+                x = x / 1e6
+                y = y / 1e6
+                print("x: ", x)
+                print("y: ", y)
+        else:
+            print("ERROR: No points file.")
+        print (points_content)
+
         board = pcbnew.GetBoard()
+
         pads = board_reader.selected_pads(board)
-        if len(pads) < 1:
+        reference_point = (x,y)
+
+        if pads and reference_point:
             wx.MessageBox(
-                "Select at least one pad to run a simulation.",
-                "RFsim", wx.ICON_INFORMATION)
+                "Select either pads or a reference point, "
+                "not both.",
+                "RFsim",
+                wx.ICON_INFORMATION
+            )
             return
+
+        if not pads and not reference_point:
+            wx.MessageBox(
+                "Select at least one pad or a reference point.",
+                "RFsim",
+                wx.ICON_INFORMATION
+            )
+            return
+
+
+
 
         solvers = _solver_state()
         if all(solvers.values()):
@@ -149,7 +212,7 @@ class RFSimPlugin(pcbnew.ActionPlugin):
 
         # Get the port data for the preview in the dialog. The margin has
         # no effect on this data.
-        preview = board_reader.extract(board, pads, 1.0, live_stackup=live)
+        preview = board_reader.extract(board, pads, 1.0, live_stackup=live, reference_point=reference_point)
         default_out = os.path.join(
             os.path.dirname(board.GetFileName()) or os.getcwd(), "rfsim_results")
         dlg = gui.SettingsDialog(None, preview["ports"], default_out,
@@ -195,12 +258,27 @@ class RFSimPlugin(pcbnew.ActionPlugin):
         # `f_stop` and `mesh` set the dimension of the PML band. Thus the
         # domain holds the clear air AND the absorber: refer to
         # `solverenv.pml_depth`.
-        model = board_reader.extract(board, pads, settings["margin_mm"],
-                                     substrate, live_stackup=live,
-                                     f_stop=settings["f_stop"],
-                                     mesh=settings["mesh"],
-                                     subregion=settings.get("subregion",
-                                                            False))
+#        model = board_reader.extract(board, pads, settings["margin_mm"],
+#                                     substrate, live_stackup=live,
+#                                     f_stop=settings["f_stop"],
+#                                     mesh=settings["mesh"],
+#                                     subregion=settings.get("subregion",
+#                                                            False))
+
+        model = board_reader.extract(
+            board,
+            pads,
+            settings["margin_mm"],
+            substrate,
+            live_stackup=live,
+            f_stop=settings["f_stop"],
+            mesh=settings["mesh"],
+            subregion=settings.get("subregion", False),
+            reference_point=reference_point
+        )
+
+
+
         for e in model["lumped_elements"]:
             v = para.get(e["ref"])
             if v:
@@ -307,5 +385,7 @@ class RFSimPlugin(pcbnew.ActionPlugin):
         ok = run.ShowModal() == wx.ID_OK
         run.Destroy()
         if ok:
-            s2p = os.path.join(first, "results.s%dp" % len(pads))
+#            s2p = os.path.join(first, "results.s%dp" % len(pads))
+            s2p = os.path.join(first, "results.s%dp" % len(model["ports"]))
+
             gui.ResultsFrame(None, s2p).Show()
